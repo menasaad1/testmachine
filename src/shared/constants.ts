@@ -1,0 +1,31 @@
+export const REQUEST_ID_HEADER = "x-request-id";
+
+export const ERROR_CODES = {
+  authRateLimit: "AUTH_RATE_LIMIT",
+  authInvalidOtp: "AUTH_INVALID_OTP",
+  authChallengeExpired: "AUTH_CHALLENGE_EXPIRED",
+  authDeviceMismatch: "AUTH_DEVICE_MISMATCH",
+  authForbiddenRole: "AUTH_FORBIDDEN_ROLE",
+  authInvalidCredentials: "AUTH_INVALID_CREDENTIALS",
+  authAccountLocked: "AUTH_ACCOUNT_LOCKED",
+  authMustChangePassword: "AUTH_MUST_CHANGE_PASSWORD",
+  authWeakPassword: "AUTH_WEAK_PASSWORD",
+  authResetTokenInvalid: "AUTH_RESET_TOKEN_INVALID",
+  authResetTokenExpired: "AUTH_RESET_TOKEN_EXPIRED",
+  authOtpProviderUnavailable: "AUTH_OTP_PROVIDER_UNAVAILABLE",
+  wrapperAlreadyUsed: "WRAPPER_ALREADY_USED",
+  wrapperInvalid: "WRAPPER_INVALID",
+  wrapperDailyLimitReached: "WRAPPER_DAILY_LIMIT_REACHED",
+  playsInsufficient: "PLAYS_INSUFFICIENT",
+  rewardInactive: "REWARD_INACTIVE",
+  tokenCreateRateLimit: "TOKEN_CREATE_RATE_LIMIT",
+  tokenExpired: "TOKEN_EXPIRED",
+  tokenAlreadyUsed: "TOKEN_ALREADY_USED",
+  tokenInvalid: "TOKEN_INVALID",
+  customerPointsInsufficient: "CUSTOMER_POINTS_INSUFFICIENT",
+  merchantBalanceInsufficient: "MERCHANT_BALANCE_INSUFFICIENT",
+  concurrencyRetryExhausted: "CONCURRENCY_RETRY_EXHAUSTED",
+  forbidden: "FORBIDDEN",
+  unauthorized: "UNAUTHORIZED",
+  validation: "VALIDATION_ERROR"
+} as const;

@@ -1,0 +1,631 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  owner
+  sales
+  merchant
+  customer
+}
+
+enum UserStatus {
+  active
+  disabled
+}
+
+enum AppScope {
+  customer
+  ops
+}
+
+enum WrapperStatus {
+  UNUSED
+  USED
+  VOID
+}
+
+enum RedeemTokenStatus {
+  ACTIVE
+  USED
+  EXPIRED
+  CANCELED
+}
+
+enum MachineStatus {
+  online
+  offline
+  maintenance
+}
+
+enum ConnectionState {
+  online
+  degraded
+  offline
+  unknown
+}
+
+enum MachineEventType {
+  HEARTBEAT
+  DISPENSE
+  STOCK
+  BOOT
+  FAULT
+  CMD_ACK
+  LOCATION
+}
+
+enum MerchantTxType {
+  TOPUP
+  REDEMPTION_DEBIT
+  ADJUSTMENT
+}
+
+enum CustomerLedgerType {
+  WRAPPER_REDEEM
+  SPIN_REWARD
+  REDEEM_DEBIT
+  ADJUSTMENT
+}
+
+enum MachineLogType {
+  REFILL
+  SERVICE
+}
+
+enum CommandStatus {
+  QUEUED
+  ACKED
+  EXPIRED
+  FAILED
+}
+
+enum RedemptionStatus {
+  CONFIRMED
+  CANCELED
+}
+
+model User {
+  id              String     @id @default(uuid()) @db.Uuid
+  email           String?    @unique
+  phoneE164       String     @unique @map("phone_e164")
+  passwordHash    String?    @map("password_hash")
+  mustChangePassword Boolean @default(false) @map("must_change_password")
+  passwordChangedAt DateTime? @map("password_changed_at")
+  role            Role
+  displayName     String?    @map("display_name")
+  status          UserStatus @default(active)
+  createdAt       DateTime   @default(now()) @map("created_at")
+  updatedAt       DateTime   @updatedAt @map("updated_at")
+  lastLoginAt     DateTime?  @map("last_login_at")
+
+  refreshTokens             RefreshToken[]
+  passwordResetTokens       PasswordResetToken[]
+  merchantProfile           Merchant?
+  createdWrapperBatches     WrapperCodeBatch[]       @relation("WrapperBatchCreator")
+  createdWheelConfigs       WheelConfig[]            @relation("WheelConfigCreator")
+  rewardsCreated            Reward[]                 @relation("RewardCreator")
+  rewardsUpdated            Reward[]                 @relation("RewardUpdater")
+  machineAssignmentsCreated MachineSalesAssignment[] @relation("AssignmentCreator")
+  machineMerchantAssignmentsCreated MachineMerchantAssignment[] @relation("MerchantAssignmentCreator")
+  salesAssignments          MachineSalesAssignment[]
+  redeemedWrapperCodes      WrapperCode[]
+  customerWallet            CustomerWallet?
+  customerDailyStats        CustomerDailyStat[]
+  minigameUnlocks           MinigameUnlock[]
+  customerRedeemTokens      CustomerRedeemToken[]
+  customerRedemptions       Redemption[]
+  machineServiceLogs        MachineServiceLog[]
+  machineCommandsIssued     MachineCommand[]
+  topupActions              MerchantBalanceLedger[]  @relation("MerchantLedgerActor")
+  redemptionsConfirmed      Redemption[]             @relation("RedemptionConfirmer")
+  auditActor                AuditLog[]               @relation("AuditActor")
+  usedRedeemTokens          CustomerRedeemToken[]    @relation("RedeemTokenUsedByMerchant")
+
+  @@index([role, status])
+  @@map("users")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt(sort: Desc)])
+  @@map("password_reset_tokens")
+}
+
+model OtpChallenge {
+  id           String    @id @default(uuid()) @db.Uuid
+  phoneE164    String    @map("phone_e164")
+  appScope     AppScope  @map("app_scope")
+  otpHash      String    @map("otp_hash")
+  expiresAt    DateTime  @map("expires_at")
+  consumedAt   DateTime? @map("consumed_at")
+  attemptCount Int       @default(0) @map("attempt_count")
+  requestIp    String?   @map("request_ip")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@index([phoneE164, createdAt(sort: Desc)])
+  @@index([phoneE164, appScope, expiresAt])
+  @@map("otp_challenges")
+}
+
+model RefreshToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash")
+  deviceId    String    @map("device_id")
+  expiresAt   DateTime  @map("expires_at")
+  revokedAt   DateTime? @map("revoked_at")
+  rotatedFrom String?   @map("rotated_from") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt(sort: Desc)])
+  @@map("refresh_tokens")
+}
+
+model Machine {
+  id              String        @id @default(uuid()) @db.Uuid
+  machineCode     String        @unique @map("machine_code")
+  mqttClientId    String        @unique @map("mqtt_client_id")
+  status          MachineStatus @default(offline)
+  connectionState ConnectionState @default(unknown) @map("connection_state")
+  capacity        Int
+  stockCurrent    Int           @map("stock_current")
+  batteryMv       Int?          @map("battery_mv")
+  batteryPct      Int?          @map("battery_pct")
+  firmwareVersion String?       @map("firmware_version")
+  simIccid        String?       @map("sim_iccid")
+  hardwareModel   String?       @map("hardware_model")
+  boardVariant    String?       @map("board_variant")
+  lastSeenAt      DateTime?     @map("last_seen_at")
+  lastHeartbeatAt DateTime?     @map("last_heartbeat_at")
+  lastDisconnectAt DateTime?    @map("last_disconnect_at")
+  heartbeatIntervalSec Int      @default(300) @map("heartbeat_interval_sec")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  assignments      MachineSalesAssignment[]
+  telemetryEvents  MachineTelemetryEvent[]
+  stateSnapshot    MachineStateSnapshot?
+  locationHistory  MachineLocationHistory[]
+  connectivityEvents MachineConnectivityEvent[]
+  serviceLogs      MachineServiceLog[]
+  commands         MachineCommand[]
+  merchantAssignments MachineMerchantAssignment[]
+  machineAuditLogs AuditLog[]               @relation("AuditMachine")
+
+  @@index([lastSeenAt(sort: Desc)])
+  @@index([status, lastSeenAt(sort: Desc)])
+  @@index([connectionState, lastSeenAt(sort: Desc)])
+  @@map("machines")
+}
+
+model MachineSalesAssignment {
+  id               String    @id @default(uuid()) @db.Uuid
+  machineId        String    @map("machine_id") @db.Uuid
+  salesUserId      String    @map("sales_user_id") @db.Uuid
+  assignedByUserId String    @map("assigned_by_user_id") @db.Uuid
+  assignedAt       DateTime  @default(now()) @map("assigned_at")
+  unassignedAt     DateTime? @map("unassigned_at")
+
+  machine        Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  salesUser      User    @relation(fields: [salesUserId], references: [id], onDelete: Cascade)
+  assignedByUser User    @relation("AssignmentCreator", fields: [assignedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([salesUserId, assignedAt(sort: Desc)])
+  @@index([machineId, assignedAt(sort: Desc)])
+  @@map("machine_sales_assignments")
+}
+
+model MachineMerchantAssignment {
+  /// Active invariants enforced by SQL migrations:
+  /// - one active assignment per machine (0006)
+  /// - one active assignment per merchant (0007)
+  id               String    @id @default(uuid()) @db.Uuid
+  machineId        String    @map("machine_id") @db.Uuid
+  merchantId       String    @map("merchant_id") @db.Uuid
+  assignedByUserId String    @map("assigned_by_user_id") @db.Uuid
+  assignedAt       DateTime  @default(now()) @map("assigned_at")
+  unassignedAt     DateTime? @map("unassigned_at")
+
+  machine        Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  merchant       Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  assignedByUser User     @relation("MerchantAssignmentCreator", fields: [assignedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([merchantId, assignedAt(sort: Desc)])
+  @@index([machineId, assignedAt(sort: Desc)])
+  @@map("machine_merchant_assignments")
+}
+
+model MachineTelemetryEvent {
+  id         BigInt           @id @default(autoincrement())
+  machineId  String           @map("machine_id") @db.Uuid
+  eventId    String           @map("event_id")
+  eventTs    DateTime         @map("event_ts")
+  ingestedAt DateTime         @default(now()) @map("ingested_at")
+  eventType  MachineEventType @map("event_type")
+  schemaVersion String?       @map("schema_version")
+  seq        Int?
+  qos        Int
+  payload    Json
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@unique([machineId, eventId])
+  @@index([machineId, eventTs(sort: Desc)])
+  @@index([eventType, eventTs(sort: Desc)])
+  @@map("machine_telemetry_events")
+}
+
+model MachineStateSnapshot {
+  machineId    String   @id @map("machine_id") @db.Uuid
+  online       Boolean  @default(false)
+  connectionState ConnectionState @default(unknown) @map("connection_state")
+  batteryMv    Int?     @map("battery_mv")
+  batteryPct   Int?     @map("battery_pct")
+  rssi         Int?
+  stockCurrent Int?     @map("stock_current")
+  counterTotal Int?     @map("counter_total")
+  counterSession Int?   @map("counter_session")
+  screenAwake  Boolean? @map("screen_awake")
+  proximityActive Boolean? @map("proximity_active")
+  gpsLat       Float?   @map("gps_lat")
+  gpsLon       Float?   @map("gps_lon")
+  gpsAccuracyM Float?   @map("gps_accuracy_m")
+  gpsFixAt     DateTime? @map("gps_fix_at")
+  mapsUrl      String?  @map("maps_url")
+  heartbeatIntervalSec Int? @map("heartbeat_interval_sec")
+  connectionScore Int?  @map("connection_score")
+  lastEventTs  DateTime @map("last_event_ts")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([online, updatedAt(sort: Desc)])
+  @@index([connectionState, updatedAt(sort: Desc)])
+  @@map("machine_state_snapshots")
+}
+
+model MachineLocationHistory {
+  id        BigInt   @id @default(autoincrement())
+  machineId String   @map("machine_id") @db.Uuid
+  eventTs   DateTime @map("event_ts")
+  lat       Float
+  lon       Float
+  accuracyM Float?   @map("accuracy_m")
+  source    String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([machineId, eventTs(sort: Desc)])
+  @@index([eventTs(sort: Desc)])
+  @@map("machine_location_history")
+}
+
+model MachineConnectivityEvent {
+  id         BigInt          @id @default(autoincrement())
+  machineId  String          @map("machine_id") @db.Uuid
+  fromState  ConnectionState? @map("from_state")
+  toState    ConnectionState @map("to_state")
+  reason     String
+  occurredAt DateTime        @default(now()) @map("occurred_at")
+
+  machine Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+
+  @@index([machineId, occurredAt(sort: Desc)])
+  @@index([toState, occurredAt(sort: Desc)])
+  @@map("machine_connectivity_events")
+}
+
+model MachineServiceLog {
+  id          String         @id @default(uuid()) @db.Uuid
+  machineId   String         @map("machine_id") @db.Uuid
+  salesUserId String         @map("sales_user_id") @db.Uuid
+  logType     MachineLogType @map("log_type")
+  note        String?
+  stockBefore Int?           @map("stock_before")
+  stockAfter  Int?           @map("stock_after")
+  createdAt   DateTime       @default(now()) @map("created_at")
+
+  machine   Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  salesUser User    @relation(fields: [salesUserId], references: [id], onDelete: Restrict)
+
+  @@index([machineId, createdAt(sort: Desc)])
+  @@index([salesUserId, createdAt(sort: Desc)])
+  @@map("machine_service_logs")
+}
+
+model MachineCommand {
+  id             String        @id @default(uuid()) @db.Uuid
+  machineId      String        @map("machine_id") @db.Uuid
+  cmdType        String        @map("cmd_type")
+  payload        Json
+  issuedByUserId String        @map("issued_by_user_id") @db.Uuid
+  issuedAt       DateTime      @default(now()) @map("issued_at")
+  expiresAt      DateTime      @map("expires_at")
+  status         CommandStatus @default(QUEUED)
+  ackedAt        DateTime?     @map("acked_at")
+  ackStatus      String?       @map("ack_status")
+  ackPayload     Json?         @map("ack_payload")
+
+  machine      Machine @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  issuedByUser User    @relation(fields: [issuedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([machineId, status, issuedAt(sort: Desc)])
+  @@map("machine_commands")
+}
+
+model WrapperCodeBatch {
+  id              String   @id @default(uuid()) @db.Uuid
+  batchName       String   @unique @map("batch_name")
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  notes           String?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  createdByUser User          @relation("WrapperBatchCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  codes         WrapperCode[]
+
+  @@map("wrapper_code_batches")
+}
+
+model WrapperCode {
+  id                   String        @id @default(uuid()) @db.Uuid
+  batchId              String        @map("batch_id") @db.Uuid
+  codeHash             String        @unique @map("code_hash")
+  fallbackCodeHash     String?       @unique @map("fallback_code_hash")
+  status               WrapperStatus @default(UNUSED)
+  redeemedByCustomerId String?       @map("redeemed_by_customer_id") @db.Uuid
+  redeemedAt           DateTime?     @map("redeemed_at")
+  createdAt            DateTime      @default(now()) @map("created_at")
+
+  batch              WrapperCodeBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  redeemedByCustomer User?            @relation(fields: [redeemedByCustomerId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([redeemedByCustomerId, redeemedAt(sort: Desc)])
+  @@map("wrapper_codes")
+}
+
+model CustomerWallet {
+  /// Enforced by migration 0002_core_invariants:
+  /// points_balance >= 0, plays_balance >= 0, lifetime_points_earned >= 0
+  customerId           String   @id @map("customer_id") @db.Uuid
+  pointsBalance        Int      @default(0) @map("points_balance")
+  playsBalance         Int      @default(0) @map("plays_balance")
+  lifetimePointsEarned Int      @default(0) @map("lifetime_points_earned")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  customer User                   @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  ledger   CustomerWalletLedger[]
+  spins    WheelSpin[]
+
+  @@map("customer_wallets")
+}
+
+model CustomerWalletLedger {
+  id             String             @id @default(uuid()) @db.Uuid
+  customerId     String             @map("customer_id") @db.Uuid
+  txType         CustomerLedgerType @map("tx_type")
+  playsDelta     Int                @default(0) @map("plays_delta")
+  pointsDelta    Int                @default(0) @map("points_delta")
+  refType        String?            @map("ref_type")
+  refId          String?            @map("ref_id")
+  idempotencyKey String?            @map("idempotency_key")
+  createdAt      DateTime           @default(now()) @map("created_at")
+
+  customer CustomerWallet @relation(fields: [customerId], references: [customerId], onDelete: Cascade)
+
+  @@unique([customerId, idempotencyKey])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([customerId, txType, createdAt(sort: Desc)])
+  @@map("customer_wallet_ledger")
+}
+
+model CustomerDailyStat {
+  /// Enforced by migration 0002_core_invariants:
+  /// wrappers_redeemed_count between 0 and 20
+  customerId            String   @map("customer_id") @db.Uuid
+  statDate              DateTime @map("stat_date") @db.Date
+  wrappersRedeemedCount Int      @default(0) @map("wrappers_redeemed_count")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  customer User @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, statDate])
+  @@map("customer_daily_stats")
+}
+
+model WheelConfig {
+  id              String   @id @default(uuid()) @db.Uuid
+  version         Int      @unique
+  isActive        Boolean  @default(false) @map("is_active")
+  configJson      Json     @map("config_json")
+  createdByUserId String?  @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  createdByUser User?      @relation("WheelConfigCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  spins         WheelSpin[]
+
+  @@map("wheel_configs")
+}
+
+model WheelSpin {
+  id                  String   @id @default(uuid()) @db.Uuid
+  customerId          String   @map("customer_id") @db.Uuid
+  clientSpinId        String   @map("client_spin_id")
+  wheelConfigVersion  Int      @map("wheel_config_version")
+  awardedPoints       Int      @map("awarded_points")
+  playsBefore         Int      @map("plays_before")
+  playsAfter          Int      @map("plays_after")
+  unlockedMinigameKey String?  @map("unlocked_minigame_key")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  customer    CustomerWallet  @relation(fields: [customerId], references: [customerId], onDelete: Cascade)
+  wheelConfig WheelConfig     @relation(fields: [wheelConfigVersion], references: [version], onDelete: Restrict)
+  unlocks     MinigameUnlock[]
+
+  @@unique([customerId, clientSpinId])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@map("wheel_spins")
+}
+
+model MinigameUnlock {
+  id          String   @id @default(uuid()) @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  minigameKey String   @map("minigame_key")
+  sourceSpinId String  @map("source_spin_id") @db.Uuid
+  unlockedAt  DateTime @default(now()) @map("unlocked_at")
+
+  customer   User     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  sourceSpin WheelSpin @relation(fields: [sourceSpinId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, minigameKey])
+  @@map("minigame_unlocks")
+}
+
+model Reward {
+  id                String   @id @default(uuid()) @db.Uuid
+  name              String
+  description       String?
+  imageUrl          String?  @map("image_url")
+  pointsCost        Int      @map("points_cost")
+  merchantCostMinor Int      @map("merchant_cost_minor")
+  active            Boolean  @default(true)
+  createdByUserId   String?  @map("created_by_user_id") @db.Uuid
+  updatedByUserId   String?  @map("updated_by_user_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  createdByUser User?                @relation("RewardCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User?                @relation("RewardUpdater", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  redeemTokens  CustomerRedeemToken[]
+  redemptions   Redemption[]
+
+  @@index([active, name])
+  @@map("rewards")
+}
+
+model CustomerRedeemToken {
+  id                        String            @id @default(uuid()) @db.Uuid
+  tokenHash                 String            @unique @map("token_hash")
+  customerId                String            @map("customer_id") @db.Uuid
+  rewardId                  String            @map("reward_id") @db.Uuid
+  pointsCostSnapshot        Int               @map("points_cost_snapshot")
+  merchantCostSnapshotMinor Int               @map("merchant_cost_snapshot_minor")
+  status                    RedeemTokenStatus @default(ACTIVE)
+  expiresAt                 DateTime          @map("expires_at")
+  usedAt                    DateTime?         @map("used_at")
+  usedByMerchantId          String?           @map("used_by_merchant_id") @db.Uuid
+  idempotencyKey            String?           @map("idempotency_key")
+  createdAt                 DateTime          @default(now()) @map("created_at")
+
+  customer       User        @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  reward         Reward      @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+  usedByMerchant User?       @relation("RedeemTokenUsedByMerchant", fields: [usedByMerchantId], references: [id], onDelete: SetNull)
+  redemption     Redemption?
+
+  @@unique([customerId, idempotencyKey])
+  @@index([customerId, status, expiresAt(sort: Desc)])
+  @@index([status, expiresAt])
+  @@map("customer_redeem_tokens")
+}
+
+model Merchant {
+  /// Enforced by migration 0002_core_invariants: balance_minor >= 0
+  id          String     @id @default(uuid()) @db.Uuid
+  userId      String     @unique @map("user_id") @db.Uuid
+  branchName  String     @map("branch_name")
+  branchCode  String     @unique @map("branch_code")
+  addressText String?    @map("address_text")
+  balanceMinor Int       @default(0) @map("balance_minor")
+  status      UserStatus @default(active)
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  user        User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  ledger      MerchantBalanceLedger[]
+  redemptions Redemption[]
+  machineAssignments MachineMerchantAssignment[]
+
+  @@index([status])
+  @@map("merchants")
+}
+
+model MerchantBalanceLedger {
+  id                String         @id @default(uuid()) @db.Uuid
+  merchantId        String         @map("merchant_id") @db.Uuid
+  txType            MerchantTxType @map("tx_type")
+  amountDeltaMinor  Int            @map("amount_delta_minor")
+  balanceAfterMinor Int            @map("balance_after_minor")
+  refType           String?        @map("ref_type")
+  refId             String?        @map("ref_id")
+  actorUserId       String?        @map("actor_user_id") @db.Uuid
+  createdAt         DateTime       @default(now()) @map("created_at")
+
+  merchant  Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  actorUser User?    @relation("MerchantLedgerActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([merchantId, createdAt(sort: Desc)])
+  @@map("merchant_balance_ledger")
+}
+
+model Redemption {
+  id                       String           @id @default(uuid()) @db.Uuid
+  redeemTokenId            String           @unique @map("redeem_token_id") @db.Uuid
+  customerId               String           @map("customer_id") @db.Uuid
+  merchantId               String           @map("merchant_id") @db.Uuid
+  rewardId                 String           @map("reward_id") @db.Uuid
+  pointsDebited            Int              @map("points_debited")
+  merchantCostDebitedMinor Int              @map("merchant_cost_debited_minor")
+  confirmedByUserId        String           @map("confirmed_by_user_id") @db.Uuid
+  confirmedAt              DateTime         @default(now()) @map("confirmed_at")
+  status                   RedemptionStatus @default(CONFIRMED)
+  idempotencyKey           String?          @map("idempotency_key")
+
+  redeemToken     CustomerRedeemToken @relation(fields: [redeemTokenId], references: [id], onDelete: Restrict)
+  customer        User                @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  merchant        Merchant            @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  reward          Reward              @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+  confirmedByUser User                @relation("RedemptionConfirmer", fields: [confirmedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([merchantId, idempotencyKey])
+  @@index([merchantId, confirmedAt(sort: Desc)])
+  @@index([customerId, confirmedAt(sort: Desc)])
+  @@map("redemptions")
+}
+
+model AuditLog {
+  id             BigInt   @id @default(autoincrement())
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  actorMachineId String?  @map("actor_machine_id") @db.Uuid
+  action         String
+  targetType     String   @map("target_type")
+  targetId       String   @map("target_id")
+  requestId      String?  @map("request_id")
+  ip             String?
+  userAgent      String?  @map("user_agent")
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  actorUser    User?    @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorMachine Machine? @relation("AuditMachine", fields: [actorMachineId], references: [id], onDelete: SetNull)
+
+  @@index([action, createdAt(sort: Desc)])
+  @@index([actorUserId, createdAt(sort: Desc)])
+  @@map("audit_logs")
+}

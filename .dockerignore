@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+*.log
+api.local*.log
+worker.local*.log
+fake-sim*.log
+npm-debug.log*
+test-results
+.DS_Store
